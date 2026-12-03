@@ -999,42 +999,27 @@ def process_emergency_status(payload, old_state):
                 "new_or_changed_notice" if changed or previously_forwarded_message_12 != alert_text else "delivery_flag_not_set",
             )
             forwarding_changed = True
-        elif not forward_to_queue_12 and was_forwarded_to_queue_12:
-            send_message(
-                "⚠️ Оновлення екстрених відключень: у новому повідомленні ДТЕК Обухівський район "
-                "не зазначений серед районів, де застосовуються екстрені відключення. "
-                "Перевірте актуальну інформацію перед висновками щодо своєї адреси.",
-                chat_id=QUEUE_12_CHAT_ID,
-            )
-            log.info("Emergency update sent to additional channel because its previous target notice no longer applies")
-            forwarding_changed = True
-        old_state["emergency_queue_12_sent"] = forward_to_queue_12
-        old_state["emergency_queue_12_message"] = alert_text if forward_to_queue_12 else None
+        # A district missing from a newer notice is not a cancellation.
+        # Preserve prior delivery state until DTEK explicitly confirms cancellation.
+        if forward_to_queue_12:
+            old_state["emergency_queue_12_sent"] = True
+            old_state["emergency_queue_12_message"] = alert_text
         forward_to_queue_32 = should_forward_emergency_to_queue_12(notice_text)
         was_forwarded_to_queue_32 = old_state.get("emergency_queue_32_sent") is True
         if forward_to_queue_32 and (changed or not was_forwarded_to_queue_32):
             send_message(alert_text, chat_id=QUEUE_32_CHAT_ID)
             log.info("Emergency active alert forwarded to queue 3.2 channel")
             forwarding_changed = True
-        elif not forward_to_queue_32 and was_forwarded_to_queue_32:
-            send_message(
-                "⚠️ Оновлення екстрених відключень: у новому повідомленні ДТЕК Обухівський район "
-                "не зазначений серед районів, де застосовуються екстрені відключення. "
-                "Перевірте актуальну інформацію перед висновками щодо своєї адреси.",
-                chat_id=QUEUE_32_CHAT_ID,
-            )
-            forwarding_changed = True
-        old_state["emergency_queue_32_sent"] = forward_to_queue_32
+        if forward_to_queue_32:
+            old_state["emergency_queue_32_sent"] = True
         forward_to_queue_11 = should_forward_emergency_to_queue_12(notice_text)
         was_forwarded_to_queue_11 = old_state.get("emergency_queue_11_sent") is True
         if forward_to_queue_11 and (changed or not was_forwarded_to_queue_11):
             send_message(alert_text, chat_id=QUEUE_11_CHAT_ID)
             log.info("Emergency active alert forwarded to queue 1.1 channel")
             forwarding_changed = True
-        elif not forward_to_queue_11 and was_forwarded_to_queue_11:
-            send_message("⚠️ Оновлення екстрених відключень: у новому повідомленні ДТЕК Обухівський район не зазначений серед районів, де застосовуються екстрені відключення. Перевірте актуальну інформацію перед висновками щодо своєї адреси.", chat_id=QUEUE_11_CHAT_ID)
-            forwarding_changed = True
-        old_state["emergency_queue_11_sent"] = forward_to_queue_11
+        if forward_to_queue_11:
+            old_state["emergency_queue_11_sent"] = True
         old_state["emergency_status"] = True
         old_state["emergency_message"] = alert_text
         return changed or forwarding_changed
