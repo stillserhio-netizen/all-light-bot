@@ -639,6 +639,11 @@ def queue_schedule_has_real_changes(old_message, new_message, today_date):
     keys = {key for key in set(old_blocks) | set(new_blocks) if key[0] == "1.2"}
     for key in keys:
         _, date_label = key
+        # An incomplete tomorrow schedule is intentionally omitted from the new
+        # message. Its disappearance is not a schedule change and must not trigger
+        # a duplicate publication of today's schedule.
+        if date_label != today_display and key not in new_blocks:
+            continue
         old_body = old_blocks.get(key, "⚪ Даних раніше не було")
         new_body = new_blocks.get(key, "⚪ Немає даних")
         if date_label == today_display:
@@ -659,6 +664,11 @@ def queue_11_schedule_has_real_changes(old_message, new_message, today_date):
     keys = {key for key in set(old_blocks) | set(new_blocks) if key[0] == "1.1"}
     for key in keys:
         _, date_label = key
+        # An incomplete tomorrow schedule is intentionally omitted from the new
+        # message. Its disappearance is not a schedule change and must not trigger
+        # a duplicate publication of today's schedule.
+        if date_label != today_display and key not in new_blocks:
+            continue
         old_body = old_blocks.get(key, "⚪ Даних раніше не було")
         new_body = new_blocks.get(key, "⚪ Немає даних")
         if date_label == today_display:
@@ -679,6 +689,11 @@ def queue_32_schedule_has_real_changes(old_message, new_message, today_date):
     keys = {key for key in set(old_blocks) | set(new_blocks) if key[0] == "3.2"}
     for key in keys:
         _, date_label = key
+        # An incomplete tomorrow schedule is intentionally omitted from the new
+        # message. Its disappearance is not a schedule change and must not trigger
+        # a duplicate publication of today's schedule.
+        if date_label != today_display and key not in new_blocks:
+            continue
         old_body = old_blocks.get(key, "⚪ Даних раніше не було")
         new_body = new_blocks.get(key, "⚪ Немає даних")
         if date_label == today_display:
