@@ -20,7 +20,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-API_URL = "https://dtek-api.svitlo-proxy.workers.dev/"
+SCHEDULE_DATA_URL = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json"
 REGION_ID = "kiivska-oblast"
 STATE_FILE = "state.txt"
 GITHUB_STATE_API = "https://api.github.com/repos/stillserhio-netizen/all-light-bot/contents/state.json"
@@ -32,8 +32,8 @@ CHAT_ID = "-1003802691352"
 QUEUE_12_CHAT_ID = "-1004430228294"
 QUEUE_32_CHAT_ID = "-1003903972705"
 QUEUE_11_CHAT_ID = "-1004402747182"
-# Temporary safety switch: pause only queue 1.2 schedule posts while diagnosing source data.
-QUEUE_12_SCHEDULE_PUBLISH_ENABLED = os.environ.get("QUEUE_12_SCHEDULE_PUBLISH_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+# Publish queue 1.2 schedule posts by default; an explicit Render env var can still disable them.
+QUEUE_12_SCHEDULE_PUBLISH_ENABLED = os.environ.get("QUEUE_12_SCHEDULE_PUBLISH_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 HTTP_TIMEOUT = 30
 
 QUEUE_LABELS = {
@@ -286,25 +286,121 @@ def display_date(date_value):
     return datetime.fromisoformat(date_value).strftime("%d.%m.%Y")
 
 
+def _convert_mirror_day(hourly_data):
+    """Convert the mirror's 24 hourly labels into the bot's 48 half-hour status map.
+
+    Definite states are preserved. Possible/uncertain states stay unknown so the
+    bot never reports a possible outage as a confirmed disconnection.
+    """
+    if not isinstance(hourly_data, dict) or not hourly_data:
+        return {}
+
+    status_pairs = {
+        "yes": (1, 1),
+        "no": (2, 2),
+        "first": (2, 1),
+        "second": (1, 2),
+        "maybe": (0, 0),
+        "mfirst": (0, 0),
+        "msecond": (0, 0),
+    }
+    result = {}
+    for hour_text, raw_status in hourly_data.items():
+        try:
+            hour = int(hour_text)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid hour in Kyiv region schedule: {hour_text!r}") from exc
+        if not 1 <= hour <= 24:
+            raise ValueError(f"Hour outside 1..24 in Kyiv region schedule: {hour}")
+        status = str(raw_status).strip().lower()
+        if status not in status_pairs:
+            raise ValueError(f"Unknown schedule status from Kyiv region source: {raw_status!r}")
+        first_half, second_half = status_pairs[status]
+        start_hour = hour - 1
+        result[f"{start_hour:02d}:00"] = first_half
+        result[f"{start_hour:02d}:30"] = second_half
+    return result
+
+
 def fetch_schedule_data():
+    """Fetch the live Kyiv-region mirror and normalize it for the existing bot logic."""
     response = requests.get(
-        API_URL,
+        SCHEDULE_DATA_URL,
         headers={"Accept": "application/json", "User-Agent": "all-light-bot/1.0"},
         timeout=HTTP_TIMEOUT,
     )
     response.raise_for_status()
-    payload = response.json()
+    source = response.json()
 
-    # The DTEK worker can wrap the actual API response in a JSON string in "body".
-    body = payload.get("body") if isinstance(payload, dict) else None
-    if isinstance(body, str):
-        payload = json.loads(body)
+    if not isinstance(source, dict) or source.get("regionId") != "kyiv-region":
+        raise ValueError("Unexpected schedule source: expected regionId='kyiv-region'")
+    update_status = source.get("lastUpdateStatus") or {}
+    if update_status.get("ok") is not True:
+        raise ValueError(f"Kyiv region schedule source reports unsuccessful update: {update_status}")
 
-    if not isinstance(payload, dict) or not isinstance(payload.get("regions"), list):
-        raise ValueError("Unexpected API response: expected an object containing regions[]")
-    return payload
+    updated_at = source.get("lastUpdated")
+    if not isinstance(updated_at, str):
+        raise ValueError("Kyiv region schedule source has no lastUpdated timestamp")
+    updated_dt = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+    age_seconds = (datetime.now(updated_dt.tzinfo) - updated_dt).total_seconds()
+    if age_seconds < -300 or age_seconds > 7200:
+        raise ValueError(f"Kyiv region schedule data is stale or has an invalid timestamp: age={age_seconds:.0f}s")
 
+    today = datetime.now(KYIV_TZ).date()
+    tomorrow = today + timedelta(days=1)
+    today_iso = today.isoformat()
+    tomorrow_iso = tomorrow.isoformat()
 
+    fact_data = ((source.get("fact") or {}).get("data") or {})
+    today_hourly = None
+    for epoch_text, queues in fact_data.items():
+        source_date = datetime.fromtimestamp(int(epoch_text), KYIV_TZ).date()
+        if source_date == today:
+            today_hourly = queues
+            break
+    if not isinstance(today_hourly, dict):
+        raise ValueError(f"Kyiv region source has no fact schedule for today ({today_iso})")
+
+    preset_data = ((source.get("preset") or {}).get("data") or {})
+    weekday_key = str(tomorrow.isoweekday())
+    queue_names = set(today_hourly)
+    if len(queue_names) != 12:
+        raise ValueError(f"Expected 12 Kyiv region queues in fact data, found {len(queue_names)}")
+
+    schedule = {}
+    for raw_queue in sorted(queue_names):
+        today_map = _convert_mirror_day(today_hourly.get(raw_queue))
+        tomorrow_days = preset_data.get(raw_queue)
+        if not isinstance(tomorrow_days, dict) or weekday_key not in tomorrow_days:
+            raise ValueError(f"Kyiv region forecast is missing {raw_queue} for weekday {weekday_key}")
+        tomorrow_map = _convert_mirror_day(tomorrow_days[weekday_key])
+        schedule[raw_queue] = {
+            today_iso: today_map,
+            tomorrow_iso: tomorrow_map,
+        }
+
+    log.info(
+        "Loaded Kyiv region schedule mirror: updated_at=%s queues=%s fact_date=%s forecast_date=%s",
+        updated_at,
+        len(schedule),
+        today_iso,
+        tomorrow_iso,
+    )
+
+    # Emergency status is checked independently from the current DTEK notice page
+    # and Telegram channel in process_emergency_status(). The mirror has no
+    # equivalent boolean emergency field, so do not infer an emergency from it.
+    return {
+        "date_today": today_iso,
+        "date_tomorrow": tomorrow_iso,
+        "regions": [{
+            "cpu": REGION_ID,
+            "schedule": schedule,
+            "emergency": False,
+        }],
+        "source": "outage-data-ua/kyiv-region",
+        "source_updated_at": updated_at,
+    }
 def find_region(payload):
     for region in payload["regions"]:
         if region.get("cpu") == REGION_ID:
