@@ -468,6 +468,11 @@ def outage_intervals(day_map):
 def has_schedule_data(day_map):
     return any(status in ("on", "off") for status in get_slots(day_map))
 
+def has_complete_schedule_data(day_map):
+    """A publishable tomorrow schedule must define all 48 half-hour slots."""
+    slots = get_slots(day_map)
+    return len(slots) == 48 and all(status in ("on", "off") for status in slots)
+
 
 def format_day(queue, date_value, day_map, day_label, hide_past=False):
     intervals, has_unknown = outage_intervals(day_map)
@@ -520,7 +525,10 @@ def build_message(payload, only_queue=None, hide_past_today=True):
         result = []
         for raw_queue in queues:
             day_map = (schedule.get(raw_queue) or {}).get(date_value)
-            if not has_schedule_data(day_map):
+            if date_value == tomorrow:
+                if not has_complete_schedule_data(day_map):
+                    continue
+            elif not has_schedule_data(day_map):
                 continue
 
             intervals, has_unknown = outage_intervals(day_map)
@@ -548,7 +556,7 @@ def build_message(payload, only_queue=None, hide_past_today=True):
         return result
 
     tomorrow_exists = any(
-        has_schedule_data((schedule.get(queue) or {}).get(tomorrow))
+        has_complete_schedule_data((schedule.get(queue) or {}).get(tomorrow))
         for queue in queues
     )
     lines = [
@@ -1263,7 +1271,7 @@ def process():
             old_state["queue_12_bootstrap_sent"] = True
             old_state["queue_12_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
             tomorrow_date_for_state = payload.get("date_tomorrow")
-            if tomorrow_date_for_state:
+            if tomorrow_heading in message_12 and tomorrow_date_for_state:
                 old_state["queue_12_tomorrow_published_date"] = tomorrow_date_for_state
         if message_32.strip():
             tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
@@ -1280,7 +1288,8 @@ def process():
         old_state["queue_32_message"] = message_32
         old_state["queue_32_bootstrap_sent"] = True
         old_state["queue_32_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
-        old_state["queue_32_tomorrow_published_date"] = payload.get("date_tomorrow")
+        if tomorrow_heading in message_32:
+            old_state["queue_32_tomorrow_published_date"] = payload.get("date_tomorrow")
         if message_11.strip():
             if tomorrow_heading in message_11:
                 today_part_11, tomorrow_part_11 = message_11.split(tomorrow_heading, 1)
@@ -1295,7 +1304,8 @@ def process():
         old_state["queue_11_message"] = message_11
         old_state["queue_11_bootstrap_sent"] = True
         old_state["queue_11_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
-        old_state["queue_11_tomorrow_published_date"] = payload.get("date_tomorrow")
+        if tomorrow_heading in message_11:
+            old_state["queue_11_tomorrow_published_date"] = payload.get("date_tomorrow")
         save_state(new_hash, message, old_state, sent_alerts, new_hash_12, message_12)
         log.info("Initial schedule baseline saved; queue 1.2, 3.2 and 1.1 schedules published")
         return
@@ -1330,7 +1340,7 @@ def process():
         old_state["queue_12_bootstrap_sent"] = True
         old_state["queue_12_published_date"] = today_publish_date
         tomorrow_date_for_state = payload.get("date_tomorrow")
-        if tomorrow_date_for_state:
+        if tomorrow_heading in message_12 and tomorrow_date_for_state:
             old_state["queue_12_tomorrow_published_date"] = tomorrow_date_for_state
         queue_12_message_sent = True
         log.info("Queue 1.2 recovery/current-day schedule published (published_date=%s)", today_publish_date)
@@ -1427,7 +1437,8 @@ def process():
             else:
                 send_message(add_update_time(changed_message_32), chat_id=QUEUE_32_CHAT_ID)
             queue_32_message_sent = True
-            old_state["queue_32_tomorrow_published_date"] = payload.get("date_tomorrow")
+            if tomorrow_heading in changed_message_32:
+                old_state["queue_32_tomorrow_published_date"] = payload.get("date_tomorrow")
             log.info("Queue 3.2 schedule change published")
     tomorrow_publish_date_32 = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
     if old_state.get("queue_32_tomorrow_published_date") != tomorrow_publish_date_32:
@@ -1479,7 +1490,8 @@ def process():
             else:
                 send_message(add_update_time(changed_message_11), chat_id=QUEUE_11_CHAT_ID)
             queue_11_message_sent = True
-            old_state["queue_11_tomorrow_published_date"] = payload.get("date_tomorrow")
+            if tomorrow_heading in changed_message_11:
+                old_state["queue_11_tomorrow_published_date"] = payload.get("date_tomorrow")
             log.info("Queue 1.1 schedule change published")
     tomorrow_publish_date_11 = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
     if old_state.get("queue_11_tomorrow_published_date") != tomorrow_publish_date_11:
