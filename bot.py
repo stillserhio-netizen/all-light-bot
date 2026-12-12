@@ -1417,7 +1417,10 @@ def process():
     # Publish the tomorrow section to the dedicated queue 1.2 channel once per target date,
     # even when tomorrow has no outages and the schedule hash is unchanged.
     tomorrow_publish_date = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
-    if QUEUE_12_SCHEDULE_PUBLISH_ENABLED and tomorrow_publish_date and old_state.get("queue_12_tomorrow_published_date") != tomorrow_publish_date:
+    if QUEUE_12_SCHEDULE_PUBLISH_ENABLED and tomorrow_publish_date and (
+        old_state.get("queue_12_tomorrow_published_date") != tomorrow_publish_date
+        or "📅 ГРАФІК НА ЗАВТРА" not in (old_state.get("queue_12_message") or "")
+    ):
         tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
         if tomorrow_heading in message_12:
             _, tomorrow_part_12 = message_12.split(tomorrow_heading, 1)
@@ -1473,7 +1476,8 @@ def process():
                 old_state["queue_32_tomorrow_published_date"] = payload.get("date_tomorrow")
             log.info("Queue 3.2 schedule change published")
     tomorrow_publish_date_32 = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
-    if old_state.get("queue_32_tomorrow_published_date") != tomorrow_publish_date_32:
+    if (old_state.get("queue_32_tomorrow_published_date") != tomorrow_publish_date_32
+            or "📅 ГРАФІК НА ЗАВТРА" not in (old_state.get("queue_32_message") or "")):
         tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
         if tomorrow_heading in message_32:
             _, tomorrow_part_32 = message_32.split(tomorrow_heading, 1)
@@ -1526,7 +1530,8 @@ def process():
                 old_state["queue_11_tomorrow_published_date"] = payload.get("date_tomorrow")
             log.info("Queue 1.1 schedule change published")
     tomorrow_publish_date_11 = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
-    if old_state.get("queue_11_tomorrow_published_date") != tomorrow_publish_date_11:
+    if (old_state.get("queue_11_tomorrow_published_date") != tomorrow_publish_date_11
+            or "📅 ГРАФІК НА ЗАВТРА" not in (old_state.get("queue_11_message") or "")):
         tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
         if tomorrow_heading in message_11:
             _, tomorrow_part_11 = message_11.split(tomorrow_heading, 1)
