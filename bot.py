@@ -1044,9 +1044,9 @@ def format_emergency_notice(notice_text):
     text = re.sub(r"\s+", " ", text).strip()
     low = text.lower()
     district_names = (
-        ("БУЧАНСЬКИЙ РАЙОН", r"бучанськ\\w*"),
-        ("ОБУХІВСЬКИЙ РАЙОН", r"обухівськ\\w*|обуховск\\w*"),
-        ("ФАСТІВСЬКИЙ РАЙОН", r"фастівськ\\w*"),
+        ("БУЧАНСЬКИЙ РАЙОН", r"бучанськ\w*"),
+        ("ОБУХІВСЬКИЙ РАЙОН", r"обухівськ\w*|обуховск\w*"),
+        ("ФАСТІВСЬКИЙ РАЙОН", r"фастівськ\w*"),
     )
     affected = [
         label for label, pattern in district_names
