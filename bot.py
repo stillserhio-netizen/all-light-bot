@@ -1014,8 +1014,22 @@ def fetch_dtek_emergency_notice():
             if not candidates:
                 log.warning("No emergency/cancellation notice found in %s response", source)
                 continue
-            # The website banner is usually the most complete; Telegram is newest-first.
-            notice = max(candidates, key=len) if source == "website" else candidates[0]
+            # Prefer the candidate containing the most explicit Kyiv-region district
+            # references; only then use length as a tie-breaker. A short banner can
+            # otherwise hide the full notice listing several affected districts.
+            district_markers = (
+                "обухівськ", "бучанськ", "фастівськ", "білоцерківськ",
+                "бориспільськ", "броварськ", "вишгородськ",
+            )
+            def notice_score(candidate):
+                low_candidate = candidate.lower()
+                district_count = sum(1 for marker in district_markers if marker in low_candidate)
+                return (district_count, len(candidate))
+            notice = max(candidates, key=notice_score)
+            log.info(
+                "Selected DTEK %s notice candidate: district_mentions=%s length=%s",
+                source, notice_score(notice)[0], len(notice)
+            )
             status = classify_emergency_notice(notice)
             if status != "unknown":
                 log.info("DTEK notice classified as %s from %s", status, source)
@@ -1030,11 +1044,14 @@ def format_emergency_notice(notice_text):
     text = re.sub(r"\s+", " ", text).strip()
     low = text.lower()
     district_names = (
-        ("БУЧАНСЬКИЙ РАЙОН", ("бучанському", "бучанський район", "бучанського району")),
-        ("ОБУХІВСЬКИЙ РАЙОН", ("обухівському", "обухівський район", "обухівського району")),
-        ("ФАСТІВСЬКИЙ РАЙОН", ("фастівському", "фастівський район", "фастівського району")),
+        ("БУЧАНСЬКИЙ РАЙОН", r"бучанськ\\w*"),
+        ("ОБУХІВСЬКИЙ РАЙОН", r"обухівськ\\w*|обуховск\\w*"),
+        ("ФАСТІВСЬКИЙ РАЙОН", r"фастівськ\\w*"),
     )
-    affected = [label for label, variants in district_names if any(v in low for v in variants)]
+    affected = [
+        label for label, pattern in district_names
+        if re.search(pattern, low)
+    ]
     if affected:
         districts = "\n".join("📍 " + label for label in affected)
         return (
