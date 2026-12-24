@@ -1358,7 +1358,7 @@ def process():
     # Upcoming event alerts are independent of whether the overall schedule changed.
     sent_alerts, _ = send_upcoming_event_alerts(payload, old_state)
     if first_run:
-        # Keep the existing no-initial-post behavior in the main channel, but seed the new channel.
+        # Seed all dedicated queue channels; keep main-channel initial-post behavior unchanged.
         tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
         if QUEUE_12_SCHEDULE_PUBLISH_ENABLED:
             if tomorrow_heading in message_12:
@@ -1370,57 +1370,37 @@ def process():
                     send_message(add_update_time(tomorrow_part_12), chat_id=QUEUE_12_CHAT_ID)
             else:
                 send_message(add_update_time(message_12), chat_id=QUEUE_12_CHAT_ID)
-        else:
-            log.warning("Queue 1.2 schedule publication paused; diagnostic data logged")
-        if QUEUE_12_SCHEDULE_PUBLISH_ENABLED:
             old_state["queue_12_bootstrap_sent"] = True
             old_state["queue_12_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
-            tomorrow_date_for_state = payload.get("date_tomorrow")
-            if tomorrow_heading in message_12 and tomorrow_date_for_state:
-                old_state["queue_12_tomorrow_published_date"] = tomorrow_date_for_state
-        if message_32.strip():
-            tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
-            if tomorrow_heading in message_32:
-                today_part_32, tomorrow_part_32 = message_32.split(tomorrow_heading, 1)
-                if today_part_32.strip():
-                    send_message(add_update_time(today_part_32.strip()), chat_id=QUEUE_32_CHAT_ID)
-                tomorrow_part_32 = (tomorrow_heading + tomorrow_part_32).strip()
-                if tomorrow_part_32:
-                    send_message(add_update_time(tomorrow_part_32), chat_id=QUEUE_32_CHAT_ID)
-            else:
-                send_message(add_update_time(message_32), chat_id=QUEUE_32_CHAT_ID)
-        old_state["queue_32_hash"] = new_hash_32
-        old_state["queue_32_message"] = message_32
-        old_state["queue_32_bootstrap_sent"] = True
-        old_state["queue_32_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
-        if tomorrow_heading in message_32:
-            old_state["queue_32_tomorrow_published_date"] = payload.get("date_tomorrow")
-        if message_11.strip():
-            if tomorrow_heading in message_11:
-                today_part_11, tomorrow_part_11 = message_11.split(tomorrow_heading, 1)
-                if today_part_11.strip():
-                    send_message(add_update_time(today_part_11.strip()), chat_id=QUEUE_11_CHAT_ID)
-                tomorrow_part_11 = (tomorrow_heading + tomorrow_part_11).strip()
-                if tomorrow_part_11:
-                    send_message(add_update_time(tomorrow_part_11), chat_id=QUEUE_11_CHAT_ID)
-            else:
-                send_message(add_update_time(message_11), chat_id=QUEUE_11_CHAT_ID)
-        old_state["queue_11_hash"] = new_hash_11
-        old_state["queue_11_message"] = message_11
-    old_state["queue_21_hash"] = new_hash_21
-    old_state["queue_21_message"] = message_21
-        old_state["queue_11_bootstrap_sent"] = True
-        old_state["queue_11_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
-        if tomorrow_heading in message_11:
-            old_state["queue_11_tomorrow_published_date"] = payload.get("date_tomorrow")
-        old_state["queue_21_hash"] = new_hash_21
-        old_state["queue_21_message"] = message_21
-        old_state["queue_21_bootstrap_sent"] = True
-        old_state["queue_21_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
-        if tomorrow_heading in message_21:
-            old_state["queue_21_tomorrow_published_date"] = payload.get("date_tomorrow")
+            if tomorrow_heading in message_12:
+                old_state["queue_12_tomorrow_published_date"] = payload.get("date_tomorrow")
+        else:
+            log.warning("Queue 1.2 schedule publication paused; diagnostic data logged")
+
+        for queue_message, queue_chat_id, queue_key, queue_hash in (
+            (message_32, QUEUE_32_CHAT_ID, "32", new_hash_32),
+            (message_11, QUEUE_11_CHAT_ID, "11", new_hash_11),
+            (message_21, QUEUE_21_CHAT_ID, "21", new_hash_21),
+        ):
+            if queue_message.strip():
+                if tomorrow_heading in queue_message:
+                    today_part, tomorrow_part = queue_message.split(tomorrow_heading, 1)
+                    if today_part.strip():
+                        send_message(add_update_time(today_part.strip()), chat_id=queue_chat_id)
+                    tomorrow_part = (tomorrow_heading + tomorrow_part).strip()
+                    if tomorrow_part:
+                        send_message(add_update_time(tomorrow_part), chat_id=queue_chat_id)
+                else:
+                    send_message(add_update_time(queue_message), chat_id=queue_chat_id)
+            old_state[f"queue_{queue_key}_hash"] = queue_hash
+            old_state[f"queue_{queue_key}_message"] = queue_message
+            old_state[f"queue_{queue_key}_bootstrap_sent"] = True
+            old_state[f"queue_{queue_key}_published_date"] = datetime.now(KYIV_TZ).date().isoformat()
+            if tomorrow_heading in queue_message:
+                old_state[f"queue_{queue_key}_tomorrow_published_date"] = payload.get("date_tomorrow")
+
         save_state(new_hash, message, old_state, sent_alerts, new_hash_12, message_12)
-        log.info("Initial schedule baseline saved; queue 1.2, 3.2 and 1.1 schedules published")
+        log.info("Initial schedule baseline saved; queue 1.2, 3.2, 1.1 and 2.1 schedules published")
         return
 
     # Publish queue 1.2 whenever its actual addressable schedule blocks change.
@@ -1624,61 +1604,63 @@ def process():
 
 
     # Queue 2.1 has independent schedule state and publication, mirroring queue 3.2.
-    old_hash_11 = old_state.get("queue_21_hash")
+    old_hash_21 = old_state.get("queue_21_hash")
     previous_queue_21_message = old_state.get("queue_21_message") or ""
     queue_21_message_sent = False
-    today_publish_date_11 = datetime.now(KYIV_TZ).date().isoformat()
+    today_publish_date_21 = datetime.now(KYIV_TZ).date().isoformat()
     needs_queue_21_bootstrap = (
         not old_state.get("queue_21_bootstrap_sent", False)
-        or old_state.get("queue_21_published_date") != today_publish_date_11
+        or old_state.get("queue_21_published_date") != today_publish_date_21
     )
     if needs_queue_21_bootstrap and message_21.strip():
         tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
         if tomorrow_heading in message_21:
-            today_part_11, tomorrow_part_11 = message_21.split(tomorrow_heading, 1)
-            if today_part_11.strip():
-                send_message(add_update_time(today_part_11.strip()), chat_id=QUEUE_11_CHAT_ID)
-            tomorrow_part_11 = (tomorrow_heading + tomorrow_part_11).strip()
-            if tomorrow_part_11:
-                send_message(add_update_time(tomorrow_part_11), chat_id=QUEUE_11_CHAT_ID)
+            today_part_21, tomorrow_part_21 = message_21.split(tomorrow_heading, 1)
+            if today_part_21.strip():
+                send_message(add_update_time(today_part_21.strip()), chat_id=QUEUE_21_CHAT_ID)
+            tomorrow_part_21 = (tomorrow_heading + tomorrow_part_21).strip()
+            if tomorrow_part_21:
+                send_message(add_update_time(tomorrow_part_21), chat_id=QUEUE_21_CHAT_ID)
         else:
-            send_message(add_update_time(message_21), chat_id=QUEUE_11_CHAT_ID)
+            send_message(add_update_time(message_21), chat_id=QUEUE_21_CHAT_ID)
         old_state["queue_21_bootstrap_sent"] = True
-        old_state["queue_21_published_date"] = today_publish_date_11
+        old_state["queue_21_published_date"] = today_publish_date_21
         old_state["queue_21_tomorrow_published_date"] = payload.get("date_tomorrow")
         queue_21_message_sent = True
         log.info("Queue 2.1 current schedule published")
-    elif old_hash_11 != new_hash_21 or previous_queue_21_message != message_21:
+    elif old_hash_21 != new_hash_21 or previous_queue_21_message != message_21:
         if queue_21_schedule_has_real_changes(previous_queue_21_message, message_21, schedule_today):
             changed_message_21 = build_schedule_with_changes(previous_queue_21_message, message_21, schedule_today)
             tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
             if tomorrow_heading in changed_message_21:
-                today_part_11, tomorrow_part_11 = changed_message_21.split(tomorrow_heading, 1)
-                if today_part_11.strip():
-                    send_message(add_update_time(today_part_11.strip()), chat_id=QUEUE_11_CHAT_ID)
-                tomorrow_part_11 = (tomorrow_heading + tomorrow_part_11).strip()
-                if tomorrow_part_11:
-                    send_message(add_update_time(tomorrow_part_11), chat_id=QUEUE_11_CHAT_ID)
+                today_part_21, tomorrow_part_21 = changed_message_21.split(tomorrow_heading, 1)
+                if today_part_21.strip():
+                    send_message(add_update_time(today_part_21.strip()), chat_id=QUEUE_21_CHAT_ID)
+                tomorrow_part_21 = (tomorrow_heading + tomorrow_part_21).strip()
+                if tomorrow_part_21:
+                    send_message(add_update_time(tomorrow_part_21), chat_id=QUEUE_21_CHAT_ID)
             else:
-                send_message(add_update_time(changed_message_21), chat_id=QUEUE_11_CHAT_ID)
+                send_message(add_update_time(changed_message_21), chat_id=QUEUE_21_CHAT_ID)
             queue_21_message_sent = True
             if tomorrow_heading in changed_message_21:
                 old_state["queue_21_tomorrow_published_date"] = payload.get("date_tomorrow")
             log.info("Queue 2.1 schedule change published")
-    tomorrow_publish_date_11 = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
-    if (old_state.get("queue_21_tomorrow_published_date") != tomorrow_publish_date_11
+    tomorrow_publish_date_21 = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
+    if (old_state.get("queue_21_tomorrow_published_date") != tomorrow_publish_date_21
             or "📅 ГРАФІК НА ЗАВТРА" not in (old_state.get("queue_21_message") or "")):
         tomorrow_heading = "📅 ГРАФІК НА ЗАВТРА"
         if tomorrow_heading in message_21:
-            _, tomorrow_part_11 = message_21.split(tomorrow_heading, 1)
-            tomorrow_part_11 = (tomorrow_heading + tomorrow_part_11).strip()
-            if tomorrow_part_11:
-                send_message(add_update_time(tomorrow_part_11), chat_id=QUEUE_11_CHAT_ID)
-                old_state["queue_21_tomorrow_published_date"] = tomorrow_publish_date_11
+            _, tomorrow_part_21 = message_21.split(tomorrow_heading, 1)
+            tomorrow_part_21 = (tomorrow_heading + tomorrow_part_21).strip()
+            if tomorrow_part_21:
+                send_message(add_update_time(tomorrow_part_21), chat_id=QUEUE_21_CHAT_ID)
+                old_state["queue_21_tomorrow_published_date"] = tomorrow_publish_date_21
                 queue_21_message_sent = True
 
     old_state["queue_11_hash"] = new_hash_11
     old_state["queue_11_message"] = message_11
+    old_state["queue_21_hash"] = new_hash_21
+    old_state["queue_21_message"] = message_21
     old_state["queue_32_hash"] = new_hash_32
     old_state["queue_32_message"] = message_32
     # Main-channel schedule handling remains independent of both dedicated channels.
