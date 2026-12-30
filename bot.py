@@ -33,6 +33,15 @@ QUEUE_12_CHAT_ID = "-1004430228294"
 QUEUE_32_CHAT_ID = "-1003903972705"
 QUEUE_11_CHAT_ID = "-1004402747182"
 QUEUE_21_CHAT_ID = os.environ.get("QUEUE_21_CHAT_ID", "").strip()
+NEW_TOPICS_CHAT_ID = "-1005842710586"
+QUEUE_TOPIC_IDS = {"1.1": 2, "1.2": 10, "2.1": 11, "3.2": 12}
+QUEUE_TOPIC_SOURCE_CHAT_IDS = {
+    QUEUE_11_CHAT_ID: "1.1",
+    QUEUE_12_CHAT_ID: "1.2",
+    QUEUE_32_CHAT_ID: "3.2",
+}
+if QUEUE_21_CHAT_ID:
+    QUEUE_TOPIC_SOURCE_CHAT_IDS[QUEUE_21_CHAT_ID] = "2.1"
 # Publish queue 1.2 schedule posts by default; an explicit Render env var can still disable them.
 QUEUE_12_SCHEDULE_PUBLISH_ENABLED = os.environ.get("QUEUE_12_SCHEDULE_PUBLISH_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 HTTP_TIMEOUT = 30
@@ -93,6 +102,7 @@ def send_message(text, chat_id=CHAT_ID):
     text = format_telegram_message(text)
     log.info("Sending Telegram message to chat_id=%s", chat_id)
     chunks = split_message(text)
+    topic_queue = QUEUE_TOPIC_SOURCE_CHAT_IDS.get(str(chat_id))
     for index, chunk in enumerate(chunks, start=1):
         response = requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
@@ -104,6 +114,34 @@ def send_message(text, chat_id=CHAT_ID):
         if not payload.get("ok"):
             raise RuntimeError(f"Telegram API rejected sendMessage: {payload}")
         log.info("Telegram message part %s/%s sent", index, len(chunks))
+
+        # Mirror the existing queue-specific delivery into its matching topic.
+        # The original destination is always sent first and remains authoritative.
+        if topic_queue:
+            topic_id = QUEUE_TOPIC_IDS[topic_queue]
+            try:
+                topic_response = requests.post(
+                    f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+                    data={
+                        "chat_id": NEW_TOPICS_CHAT_ID,
+                        "message_thread_id": topic_id,
+                        "text": chunk,
+                    },
+                    timeout=HTTP_TIMEOUT,
+                )
+                topic_response.raise_for_status()
+                topic_payload = topic_response.json()
+                if not topic_payload.get("ok"):
+                    raise RuntimeError(f"Telegram topic sendMessage rejected: {topic_payload}")
+                log.info(
+                    "Queue %s message part %s/%s mirrored to topics group thread_id=%s",
+                    topic_queue, index, len(chunks), topic_id,
+                )
+            except Exception:
+                log.exception(
+                    "Failed to mirror queue %s message to topics group thread_id=%s",
+                    topic_queue, topic_id,
+                )
 
 
 def state_request_headers():
