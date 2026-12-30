@@ -864,6 +864,67 @@ def build_schedule_with_changes(old_message, new_message, today_date):
     return "\n".join(output).strip()
 
 
+def scheduled_period_duration_minutes(queue_days, event_date, event_minute, expected_status):
+    """Return the scheduled contiguous period before an event, or None if unknown."""
+    try:
+        target_date = datetime.fromisoformat(event_date).date()
+    except (TypeError, ValueError):
+        return None
+
+    valid_dates = []
+    for value in queue_days:
+        try:
+            parsed = datetime.fromisoformat(value).date()
+        except (TypeError, ValueError):
+            continue
+        if parsed <= target_date:
+            valid_dates.append(parsed)
+    if target_date not in valid_dates or not valid_dates:
+        return None
+
+    first_date = min(valid_dates)
+    day_count = (target_date - first_date).days
+    timeline = []
+    for offset in range(day_count + 1):
+        day_value = (first_date + timedelta(days=offset)).isoformat()
+        slots = get_slots(queue_days.get(day_value))
+        timeline.extend(slots if len(slots) == 48 else ["unknown"] * 48)
+
+    target_index = day_count * 48 + (event_minute // 30)
+    if target_index <= 0 or target_index >= len(timeline):
+        return None
+
+    # Unknown data must never be treated as a transition.
+    index = target_index - 1
+    if timeline[index] != expected_status:
+        return None
+    while index > 0 and timeline[index - 1] == expected_status:
+        index -= 1
+    previous_status = timeline[index - 1] if index > 0 else "unknown"
+    opposite_status = "off" if expected_status == "on" else "on"
+    if previous_status != opposite_status:
+        return None
+
+    start_dt = datetime.combine(first_date + timedelta(days=index // 48), datetime.min.time(), tzinfo=KYIV_TZ)
+    start_dt += timedelta(minutes=(index % 48) * 30)
+    event_dt = datetime.combine(target_date, datetime.min.time(), tzinfo=KYIV_TZ)
+    event_dt += timedelta(minutes=event_minute)
+    duration = int((event_dt - start_dt).total_seconds() // 60)
+    return duration if duration > 0 else None
+
+
+def format_scheduled_duration(minutes):
+    """Format a positive duration in whole hours and half-hour increments."""
+    if minutes is None or minutes <= 0 or minutes % 30:
+        return None
+    hours, remainder = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} год")
+    if remainder:
+        parts.append(f"{remainder} хв")
+    return " ".join(parts)
+
 def send_upcoming_event_alerts(payload, old_state):
     """Send alerts for transitions within the next 45 minutes, with persistent deduplication."""
     now = datetime.now(KYIV_TZ)
@@ -926,8 +987,18 @@ def send_upcoming_event_alerts(payload, old_state):
                             continue
                         if event == "off":
                             text = f"🔦 Черга {queue} — вимкнення світла о {format_time(event_minute)}"
+                            duration = format_scheduled_duration(
+                                scheduled_period_duration_minutes(queue_days, date_value, event_minute, "on")
+                            )
+                            if duration:
+                                text += f"\n\n💡 За графіком світло було доступне {duration}."
                         else:
                             text = f"💡 Черга {queue} — ввімкнення світла о {format_time(event_minute)}"
+                            duration = format_scheduled_duration(
+                                scheduled_period_duration_minutes(queue_days, date_value, event_minute, "off")
+                            )
+                            if duration:
+                                text += f"\n\n🔦 За графіком світло було відсутнє {duration}."
                         # Deliver queue 1.2 to its dedicated channel first, so a failure in the main channel cannot suppress it.
                         if queue == "1.2":
                             send_message(text, chat_id=QUEUE_12_CHAT_ID)
